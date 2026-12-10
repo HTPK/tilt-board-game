@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>景品ゲーム 3D</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#1c2a35; color:#fff;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif; -webkit-user-select:none; user-select:none; touch-action:none; }
+  #gl { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud { position:fixed; left:0; right:0; top:0; display:flex; justify-content:space-between; align-items:flex-start;
+    padding:calc(10px + env(safe-area-inset-top)) 14px 0; pointer-events:none; font-variant-numeric:tabular-nums; }
+  #time { font-size:30px; font-weight:800; line-height:1; text-shadow:0 2px 0 rgba(0,0,0,.35); }
+  #time small { font-size:13px; font-weight:600; margin-left:3px; }
+  #mode { font-size:12px; opacity:.8; text-align:right; line-height:1.4; }
+  #retry { pointer-events:auto; margin-top:6px; font:inherit; font-size:12px; color:#fff; background:rgba(0,0,0,.35);
+    border:1px solid rgba(255,255,255,.5); border-radius:4px; padding:5px 10px; }
+  .panel { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+    background:rgba(18,28,36,.78); padding:24px; }
+  .panel[hidden] { display:none; }
+  h1 { font-size:30px; margin:0 0 6px; letter-spacing:.04em; }
+  .lead { font-size:14px; line-height:1.7; margin:0 0 20px; opacity:.9; max-width:320px; }
+  .big { font:inherit; font-size:20px; font-weight:800; color:#1c2a35; background:#ffe000; border:0; border-radius:6px;
+    padding:14px 44px; box-shadow:0 4px 0 #a48f00; }
+  .big:active { transform:translateY(3px); box-shadow:0 1px 0 #a48f00; }
+  .sub { font:inherit; font-size:13px; color:#fff; background:none; border:1px solid rgba(255,255,255,.55); border-radius:4px; padding:7px 14px; margin-top:16px; }
+  .legend { display:grid; grid-template-columns:auto auto; gap:4px 14px; font-size:13px; text-align:left; margin:0 0 22px; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  #count { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none;
+    font-size:120px; font-weight:900; text-shadow:0 6px 0 rgba(0,0,0,.35); }
+  #count span { font-size:15px; font-weight:600; text-shadow:none; background:rgba(0,0,0,.45); padding:5px 12px; border-radius:4px; }
+  #count[hidden] { display:none; }
+  #resHole { font-size:92px; font-weight:900; line-height:1; margin-bottom:4px; }
+  #resText { font-size:20px; font-weight:800; margin-bottom:6px; }
+  #resSub { font-size:13px; opacity:.85; margin-bottom:22px; }
+  #hist { font-size:12px; opacity:.8; margin-top:18px; line-height:1.6; }
+  #warn { font-size:12px; color:#ffb4a8; margin-top:12px; max-width:320px; line-height:1.5; min-height:18px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">
+  <div><div id="time">60.0<small>秒</small></div><button id="retry" hidden>やり直す</button></div>
+  <div id="mode"></div>
+</div>
+<div id="count" hidden><div id="countNum">3</div><span>スマホを水平に持ってください</span></div>
+
+<div class="panel" id="title">
+  <h1>景品ゲーム</h1>
+  <p class="lead">スマホを板だと思って傾け、球を穴に落とします。<br>板の外に出ると落下で失格です。</p>
+  <div class="legend">
+    <span><i style="background:#FFE000"></i>A（5cm）</span><span><i style="background:#E0A8F0"></i>B（7cm）</span>
+    <span><i style="background:#5CE1E6"></i>C（10cm）</span><span><i style="background:#7ED957"></i>D（13cm）</span>
+  </div>
+  <button class="big" id="btnStart">スタート</button>
+  <div id="warn"></div>
+</div>
+
+<div class="panel" id="result" hidden>
+  <div id="resHole"></div>
+  <div id="resText"></div>
+  <div id="resSub"></div>
+  <button class="big" id="btnAgain">もう一回</button>
+  <div id="hist"></div>
+  <button class="sub" id="btnClear">記録を消す</button>
+</div>
+
+<script src="layout.js"></script>
+<script src="sim.js"></script>
+<script>
+(function () {
+  'use strict';
+  var Sim = window.KeihinSim, L = JSON.parse(JSON.stringify(window.KEIHIN_LAYOUT));
+  var $ = function (id) { return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search);
+  var BALL_D = +(qs.get('ball') || 4), TIME = +(qs.get('time') || 60), GAIN = +(qs.get('gain') || 1);
+  if (qs.has('frame')) L.frame = qs.get('frame') === '1';
+  var SKIP = +(qs.get('skip') || 0), BOT = qs.get('bot'), BOT_TARGET = qs.get('target') || 'A';
+  var MAXT = Sim.DEFAULT_PHYS.maxTiltDeg * Math.PI / 180;
+  var W = L.board.w, H = L.board.h, HW = W / 2, HH = H / 2, R = BALL_D / 2, THICK = 2, CUP = 4.5;
+  var HCOL = { A: [1, .88, 0], B: [.88, .66, .94], C: [.36, .88, .9], D: [.49, .85, .34] };
+  var HHEX = { A: '#FFE000', B: '#E0A8F0', C: '#5CE1E6', D: '#7ED957' };
+
+  // ---------- tiny matrix library (column-major) ----------
+  function ident() { return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); }
+  function mul(a, b) {
+    var o = new Float32Array(16), i, j;
+    for (i = 0; i < 4; i++) for (j = 0; j < 4; j++)
+      o[j * 4 + i] = a[i] * b[j * 4] + a[4 + i] * b[j * 4 + 1] + a[8 + i] * b[j * 4 + 2] + a[12 + i] * b[j * 4 + 3];
+    return o;
+  }
+  function trans(x, y, z) { var m = ident(); m[12] = x; m[13] = y; m[14] = z; return m; }
+  function scale(x, y, z) { var m = ident(); m[0] = x; m[5] = y; m[10] = z; return m; }
+  function rotX(a) { var m = ident(), c = Math.cos(a), s = Math.sin(a); m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; }
+  function rotZ(a) { var m = ident(), c = Math.cos(a), s = Math.sin(a); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; }
+  function axisAngle(x, y, z, a) {
+    var c = Math.cos(a), s = Math.sin(a), t = 1 - c, m = ident();
+    m[0] = t * x * x + c; m[1] = t * x * y + s * z; m[2] = t * x * z - s * y;
+    m[4] = t * x * y - s * z; m[5] = t * y * y + c; m[6] = t * y * z + s * x;
+    m[8] = t * x * z + s * y; m[9] = t * y * z - s * x; m[10] = t * z * z + c;
+    return m;
+  }
+  function persp(fovy, asp, n, f) {
+    var t = 1 / Math.tan(fovy / 2), m = new Float32Array(16);
+    m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f);
+    return m;
+  }
+  function lookAt(e, c, u) {
+    var zx = e[0] - c[0], zy = e[1] - c[1], zz = e[2] - c[2], l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+    var xx = u[1] * zz - u[2] * zy, xy = u[2] * zx - u[0] * zz, xz = u[0] * zy - u[1] * zx; l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l;
+    var yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+      -(xx * e[0] + xy * e[1] + xz * e[2]), -(yx * e[0] + yy * e[1] + yz * e[2]), -(zx * e[0] + zy * e[1] + zz * e[2]), 1]);
+  }
+
+  // ---------- WebGL ----------
+  var cv = $('gl'), gl = cv.getContext('webgl', { antialias: true, alpha: false });
+  if (!gl) { $('warn').textContent = 'この端末・ブラウザでは 3D 表示（WebGL）が使えません。'; return; }
+  var VS = 'attribute vec3 aPos,aNor;attribute vec2 aUV;uniform mat4 uVP,uModel,uLocal;varying vec3 vN,vW,vL,vB;varying vec2 vUV;' +
+    'void main(){vec4 w=uModel*vec4(aPos,1.);vW=w.xyz;vL=aPos;vB=(uLocal*vec4(aPos,1.)).xyz;vN=mat3(uModel)*aNor;vUV=aUV;gl_Position=uVP*w;}';
+  var FS = 'precision mediump float;varying vec3 vN,vW,vL,vB;varying vec2 vUV;' +
+    'uniform int uMode;uniform vec3 uColor,uLight,uEye,uHoles[8],uHoleCol[8];uniform vec2 uHalf;uniform float uAlpha;uniform sampler2D uTex;' +
+    'float lit(vec3 n){return .48+.62*max(dot(n,uLight),0.);}' +
+    'void main(){vec3 n=normalize(vN);vec3 col=uColor;float a=1.;' +
+    'if(uMode==1||uMode==4){for(int i=0;i<8;i++){float d=distance(vB.xz,uHoles[i].xy);if(uHoles[i].z>0.){if(d<uHoles[i].z)discard;' +
+    'if(uMode==1&&d<uHoles[i].z+.8)col=uHoleCol[i]*.92;}}}' +
+    'if(uMode==1){float g=sin(vB.x*1.7+sin(vB.z*.11)*3.)*.5+.5;if(col==uColor)col*=.965+.035*g;col*=lit(n);}' +
+    'else if(uMode==2){vec3 o=normalize(vL);col=vec3(.97);if(abs(o.y)<.2)col=vec3(.86,.16,.14);if(abs(o.x)<.09&&abs(o.y)>=.2)col=vec3(.12,.2,.34);' +
+    'vec3 h=normalize(uLight+normalize(uEye-vW));col=col*lit(n)+vec3(.55)*pow(max(dot(n,h),0.),40.);}' +
+    'else if(uMode==3){vec4 t=texture2D(uTex,vUV);if(uAlpha>1.5&&distance(vUV,vec2(.5))>.5)discard;col=t.rgb*(uAlpha>1.5?.62+.38*max(dot(n,uLight),0.):1.);a=t.a;}' +
+    'else if(uMode==4){if(abs(vB.x)>uHalf.x||abs(vB.z)>uHalf.y)discard;col=vec3(0.);a=uAlpha*smoothstep(1.,.5,length(vL.xz));}' +
+    'else{col*=lit(n);}' +
+    'gl_FragColor=vec4(col,a);}';
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+  var prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(prog, 0, 'aPos'); gl.bindAttribLocation(prog, 1, 'aNor'); gl.bindAttribLocation(prog, 2, 'aUV');
+  gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  var U = {}; ['uVP', 'uModel', 'uLocal', 'uMode', 'uColor', 'uLight', 'uEye', 'uHoles', 'uHoleCol', 'uHalf', 'uAlpha', 'uTex'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+
+  function mesh(v) { // v: flat [px,py,pz,nx,ny,nz,u,v] triangles
+    var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    return { buf: b, n: v.length / 8 };
+  }
+  function quadXZ() { // unit square in the XZ plane, facing up
+    var v = [], P = [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]];
+    P.forEach(function (p) { v.push(p[0], 0, p[1], 0, 1, 0, (p[0] + 1) / 2, (p[1] + 1) / 2); });
+    return mesh(v);
+  }
+  function boxSides(x0, y0, z0, x1, y1, z1, top) {
+    var v = [];
+    function q(a, b, c, d, n) { [a, b, c, a, c, d].forEach(function (p) { v.push(p[0], p[1], p[2], n[0], n[1], n[2], 0, 0); }); }
+    q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]);
+    q([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]);
+    q([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0]);
+    q([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]);
+    if (top) q([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0]);
+    return v;
+  }
+  function cupWall(n) { // unit cylinder wall seen from inside, y from 0 down to -1
+    var v = [], i;
+    for (i = 0; i < n; i++) {
+      var a = i / n * 6.28319, b = (i + 1) / n * 6.28319, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+      [[ca, 0, sa], [cb, 0, sb], [cb, -1, sb], [ca, 0, sa], [cb, -1, sb], [ca, -1, sa]].forEach(function (p) { v.push(p[0], p[1], p[2], -p[0], 0, -p[2], 0, 0); });
+    }
+    return mesh(v);
+  }
+  function starPrism(ro, ri, h, pts) {
+    var v = [], n = pts * 2, i, P = [];
+    for (i = 0; i < n; i++) { var a = i / n * 6.28319, r = i % 2 ? ri : ro; P.push([Math.cos(a) * r, Math.sin(a) * r]); }
+    for (i = 0; i < n; i++) {
+      var p = P[i], q = P[(i + 1) % n], nx = q[1] - p[1], nz = -(q[0] - p[0]), l = Math.hypot(nx, nz); nx /= l; nz /= l;
+      [[p[0], 0, p[1]], [p[0], h, p[1]], [q[0], h, q[1]], [p[0], 0, p[1]], [q[0], h, q[1]], [q[0], 0, q[1]]].forEach(function (c) { v.push(c[0], c[1], c[2], nx, 0, nz, 0, 0); });
+      [[0, h, 0], [q[0], h, q[1]], [p[0], h, p[1]]].forEach(function (c) { v.push(c[0], c[1], c[2], 0, 1, 0, 0, 0); });
+    }
+    return mesh(v);
+  }
+  function sphere(seg, rings) {
+    var v = [], i, j;
+    function pt(i, j) { var th = j / rings * Math.PI, ph = i / seg * 6.28319; return [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)]; }
+    for (j = 0; j < rings; j++) for (i = 0; i < seg; i++) {
+      var a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+      [a, b, c, a, c, d].forEach(function (p) { v.push(p[0], p[1], p[2], p[0], p[1], p[2], 0, 0); });
+    }
+    return mesh(v);
+  }
+  function textTex(draw) {
+    var c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d'));
+    var t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  var M = {
+    quad: quadXZ(), body: mesh(boxSides(-HW, -THICK, -HH, HW, 0, HH, false)), cup: cupWall(40),
+    star: starPrism(L.pegD / 2 * 1.25, L.pegD / 2 * 0.85, 3, 8), ball: sphere(28, 18),
+    frame: L.frame ? mesh([].concat(boxSides(-HW - 1.5, -THICK, -HH - 1.5, -HW, 3, HH + 1.5, true), boxSides(HW, -THICK, -HH - 1.5, HW + 1.5, 3, HH + 1.5, true),
+      boxSides(-HW, -THICK, -HH - 1.5, HW, 3, -HH, true), boxSides(-HW, -THICK, HH, HW, 3, HH + 1.5, true))) : null,
+  };
+  var holeTex = L.holes.map(function (h) {
+    return textTex(function (c) { c.fillStyle = HHEX[h.cls]; c.fillRect(0, 0, 128, 128); c.fillStyle = '#16212a';
+      c.font = '900 84px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(h.cls, 64, 70); });
+  });
+  var startTex = textTex(function (c) { c.fillStyle = 'rgba(40,60,78,.85)'; c.fillRect(0, 40, 128, 48); c.fillStyle = '#fff';
+    c.font = '900 30px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('START', 64, 66); });
+  var holesU = new Float32Array(24), holeColU = new Float32Array(24);
+  L.holes.slice(0, 8).forEach(function (h, i) { holesU.set([h.x - HW, h.y - HH, h.d / 2], i * 3); holeColU.set(HCOL[h.cls], i * 3); });
+
+  var LIGHT = (function () { var v = [0.35, 0.86, 0.36], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })();
+  var VP = ident(), EYE = [0, 150, 60], tilt = ident();
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    gl.viewport(0, 0, w, h);
+    var asp = w / h, fov = 34 * Math.PI / 180, t = Math.tan(fov / 2), ang = 15 * Math.PI / 180;
+    var dist = Math.max((HH + 10) / t, (HW + 7) / (t * asp));
+    EYE = [0, Math.cos(ang) * dist, Math.sin(ang) * dist + 4];
+    VP = mul(persp(fov, asp, 10, dist * 3), lookAt(EYE, [0, 0, 4], [0, 1, 0]));
+  }
+  function draw(m, local, mode, color, alpha, tex) {
+    gl.uniformMatrix4fv(U.uLocal, false, local); gl.uniformMatrix4fv(U.uModel, false, mul(tilt, local));
+    gl.uniform1i(U.uMode, mode); gl.uniform3fv(U.uColor, color || [1, 1, 1]); gl.uniform1f(U.uAlpha, alpha == null ? 1 : alpha);
+    if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
+    gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, m.n);
+  }
+  var ballRot = ident(), ball = { x: L.start.x, y: L.start.y, h: R, show: true };
+
+  function render(tx, ty) {
+    resize();
+    tilt = mul(rotZ(-tx), rotX(ty));
+    gl.clearColor(0.11, 0.165, 0.21, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+    gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uLight, LIGHT); gl.uniform3fv(U.uEye, EYE);
+    gl.uniform3fv(U.uHoles, holesU); gl.uniform3fv(U.uHoleCol, holeColU); gl.uniform2f(U.uHalf, HW, HH); gl.uniform1i(U.uTex, 0);
+    var i, h, p;
+    draw(M.body, ident(), 0, [0.62, 0.47, 0.3]);
+    if (M.frame) draw(M.frame, ident(), 0, [0.5, 0.36, 0.22]);
+    draw(M.quad, scale(HW, 1, HH), 1, [0.93, 0.87, 0.75]);
+    for (i = 0; i < L.holes.length; i++) {
+      h = L.holes[i]; var hr = h.d / 2, c = HCOL[h.cls];
+      draw(M.cup, mul(trans(h.x - HW, 0, h.y - HH), scale(hr, CUP, hr)), 0, [c[0] * .55, c[1] * .55, c[2] * .55]);
+      draw(M.quad, mul(trans(h.x - HW, -CUP, h.y - HH), scale(hr, 1, hr)), 3, null, 2, holeTex[i]);
+    }
+    for (i = 0; i < L.pegs.length; i++) { p = L.pegs[i]; draw(M.star, trans(p.x - HW, 0, p.y - HH), 0, [0.95, 0.2, 0.18]); }
+    if (ball.show) draw(M.ball, mul(trans(ball.x - HW, ball.h, ball.y - HH), mul(ballRot, scale(R, R, R))), 2);
+    // flat things on the board: START mark and soft shadows
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    for (i = 0; i < L.holes.length; i++) { h = L.holes[i]; draw(M.quad, mul(trans(h.x - HW, 0.03, h.y - HH + h.d / 2 + 3.2), scale(2.1, 1, 2.1)), 3, null, 2, holeTex[i]); }
+    draw(M.quad, mul(trans(L.start.x - HW, 0.03, L.start.y - HH + R + 3.2), scale(4.5, 1, 4.5)), 3, null, 1, startTex);
+    var sx = -LIGHT[0] / LIGHT[1], sz = -LIGHT[2] / LIGHT[1];
+    for (i = 0; i < L.pegs.length; i++) { p = L.pegs[i]; draw(M.quad, mul(trans(p.x - HW + sx * 2, 0.04, p.y - HH + sz * 2), scale(3.2, 1, 3.2)), 4, null, 0.4); }
+    if (ball.show && ball.h > 0) draw(M.quad, mul(trans(ball.x - HW + sx * ball.h, 0.05, ball.y - HH + sz * ball.h), scale(R * 1.5, 1, R * 1.5)), 4, null, 0.5);
+    gl.depthMask(true);
+  }
+
+  // ---------- input ----------
+  var gyro = { has: false, beta: 0, gamma: 0, b0: 0, g0: 0 }, ptr = null, keys = {};
+  window.addEventListener('deviceorientation', function (e) {
+    if (e.beta == null || e.gamma == null) return;
+    gyro.has = true; gyro.beta = e.beta; gyro.gamma = e.gamma;
+  });
+  function gyroXY() { // device tilt in screen axes (degrees): x = right side down, y = near side down
+    var a = (screen.orientation && screen.orientation.angle) || window.orientation || 0, b = gyro.beta - gyro.b0, g = gyro.gamma - gyro.g0;
+    if (a === 90) return [b, -g]; if (a === 270 || a === -90) return [-b, g]; if (a === 180) return [-g, -b];
+    return [g, b];
+  }
+  function calibrate() { gyro.b0 = gyro.beta; gyro.g0 = gyro.gamma; }
+  function inputTilt() {
+    if (ptr) return { x: Math.max(-1, Math.min(1, ptr.dx / 90)) * MAXT, y: Math.max(-1, Math.min(1, ptr.dy / 90)) * MAXT };
+    var kx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), ky = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
+    if (kx || ky) return { x: kx * MAXT * 0.7, y: ky * MAXT * 0.7 };
+    if (gyro.has) { var d = gyroXY(), k = GAIN * Math.PI / 180; return { x: Math.max(-MAXT, Math.min(MAXT, d[0] * k)), y: Math.max(-MAXT, Math.min(MAXT, d[1] * k)) }; }
+    return { x: 0, y: 0 };
+  }
+  cv.addEventListener('pointerdown', function (e) { ptr = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', function (e) { if (ptr) { ptr.dx = e.clientX - ptr.x; ptr.dy = e.clientY - ptr.y; } });
+  cv.addEventListener('pointerup', function () { ptr = null; }); cv.addEventListener('pointercancel', function () { ptr = null; });
+  window.addEventListener('keydown', function (e) { keys[e.key] = true; if (e.key.indexOf('Arrow') === 0) e.preventDefault(); });
+  window.addEventListener('keyup', function (e) { keys[e.key] = false; });
+
+  // ---------- game ----------
+  var state = 'title', run = null, acc = 0, last = performance.now(), countEnd = 0, endT = 0, endV = null, lastOutcome = null;
+  var hist = {}; try { hist = JSON.parse(localStorage.getItem('keihin_hist') || '{}'); } catch (e) {}
+
+  function newRun() {
+    var policy = BOT ? (BOT === 'random' ? { type: 'random' } : { type: 'aim', skill: BOT, target: BOT_TARGET }) : { type: 'manual' };
+    run = Sim.createRun(L, { seed: (Math.random() * 1e9) | 0, ballD: BALL_D, policy: policy, phys: { timeLimit: TIME }, tiltFn: inputTilt });
+    ballRot = ident(); ball = { x: run.state.x, y: run.state.y, h: R, show: true }; acc = 0;
+  }
+  function begin() {
+    newRun(); $('title').hidden = true; $('result').hidden = true; $('retry').hidden = true;
+    if (BOT) { state = 'play'; return; }
+    state = 'count'; countEnd = performance.now() + 3000; $('count').hidden = false;
+  }
+  function modeText() {
+    $('mode').innerHTML = (BOT ? '自動プレイ（' + BOT + '）' : gyro.has ? '操作：スマホの傾き' : '操作：画面をドラッグ／矢印キー') + '<br>球 ' + BALL_D + 'cm';
+  }
+  function finish(outcome) {
+    lastOutcome = outcome; hist[outcome] = (hist[outcome] || 0) + 1;
+    try { localStorage.setItem('keihin_hist', JSON.stringify(hist)); } catch (e) {}
+    var hole = L.holes.filter(function (h) { return h.id === outcome; })[0], t = run.state.t.toFixed(1);
+    $('resHole').textContent = hole ? hole.cls : outcome === 'fall' ? '落下' : '時間切れ';
+    $('resHole').style.color = hole ? HHEX[hole.cls] : '#ff8a7a';
+    $('resHole').style.fontSize = hole ? '' : '56px';
+    $('resText').textContent = hole ? hole.cls + ' の穴に入りました' : outcome === 'fall' ? '板の外に落ちました' : '穴に入りませんでした';
+    $('resSub').textContent = '記録 ' + t + ' 秒';
+    showHist(); $('result').hidden = false; $('retry').hidden = true; state = 'result';
+  }
+  function showHist() {
+    var cls = { A: 0, B: 0, C: 0, D: 0 }, other = 0, n = 0, k;
+    for (k in hist) { n += hist[k]; if (cls[k.charAt(0)] != null && k !== 'fall') cls[k.charAt(0)] += hist[k]; else other += hist[k]; }
+    $('hist').textContent = 'この端末の記録（' + n + ' 回）  A ' + cls.A + ' ／ B ' + cls.B + ' ／ C ' + cls.C + ' ／ D ' + cls.D + ' ／ 落下・時間切れ ' + other;
+  }
+  function frame(now) {
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    var tx = 0, ty = 0, s = run && run.state;
+    if (state === 'count') {
+      var left = countEnd - now; $('countNum').textContent = Math.max(1, Math.ceil(left / 1000));
+      if (left <= 0) { calibrate(); $('count').hidden = true; $('retry').hidden = false; state = 'play'; }
+    } else if (state === 'play') {
+      acc += dt; if (SKIP) { acc += SKIP; SKIP = 0; } // SKIP: fast-forward for automated screenshots
+      while (acc >= 1 / 60 && !s.done) {
+        var px = s.x, py = s.y; run.step(); acc -= 1 / 60;
+        var dx = s.x - px, dz = s.y - py, d = Math.hypot(dx, dz);
+        if (d > 1e-5) ballRot = mul(axisAngle(dz / d, 0, -dx / d, d / R), ballRot);
+      }
+      ball.x = s.x; ball.y = s.y; tx = s.tx; ty = s.ty;
+      $('time').firstChild.nodeValue = Math.max(0, TIME - s.t).toFixed(1);
+      if (s.done) {
+        if (s.outcome === 'timeout' || s.outcome === 'nan') finish('timeout');
+        else { state = 'ending'; endT = 0; endV = { vx: s.vx, vy: s.vy, vh: 0, hole: L.holes.filter(function (h) { return h.id === s.outcome; })[0] }; }
+      }
+    } else if (state === 'ending') {
+      tx = s.tx; ty = s.ty; endT += dt; endV.vh -= 981 * dt; ball.h += endV.vh * dt;
+      if (endV.hole) { // slide toward the middle of the cup and drop to its floor
+        var k = Math.min(1, dt * 8); ball.x += (endV.hole.x - ball.x) * k * 0.6 + endV.vx * dt * 0.3; ball.y += (endV.hole.y - ball.y) * k * 0.6 + endV.vy * dt * 0.3;
+        var lim = endV.hole.d / 2 - R, ox = ball.x - endV.hole.x, oy = ball.y - endV.hole.y, od = Math.hypot(ox, oy);
+        if (od > lim && od > 0) { ball.x = endV.hole.x + ox / od * lim; ball.y = endV.hole.y + oy / od * lim; }
+        if (ball.h < -CUP + R) { ball.h = -CUP + R; endV.vh = 0; }
+        if (endT > 0.9) finish(s.outcome);
+      } else { ball.x += endV.vx * dt; ball.y += endV.vy * dt; if (endT > 0.8) { ball.show = false; finish('fall'); } }
+    } else if (state === 'result' && s) { tx = s.tx; ty = s.ty; }
+    else if (state === 'title') { var it = inputTilt(); tx = it.x * 0.5; ty = it.y * 0.5; }
+    render(tx, ty);
+    if (frameCount++ % 30 === 0) modeText();
+    requestAnimationFrame(frame);
+  }
+  var frameCount = 0;
+
+  $('btnStart').onclick = function () {
+    var D = window.DeviceOrientationEvent;
+    function go() {
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
+      begin();
+    }
+    if (D && typeof D.requestPermission === 'function') { // iPhone asks the player for permission
+      D.requestPermission().then(function (r) { if (r !== 'granted') $('warn').textContent = '傾きセンサーが許可されませんでした。画面を指でドラッグして操作できます。'; go(); })
+        .catch(function () { go(); });
+    } else go();
+  };
+  $('btnAgain').onclick = begin;
+  $('retry').onclick = begin;
+  $('btnClear').onclick = function () { hist = {}; try { localStorage.removeItem('keihin_hist'); } catch (e) {} showHist(); };
+  if (!window.isSecureContext) $('warn').textContent = 'このページは https ではないため、スマホの傾きセンサーは使えません。画面を指でドラッグして操作できます。';
+
+  newRun(); modeText();
+  if (BOT) begin();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
