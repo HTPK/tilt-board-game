@@ -38,6 +38,23 @@
     timeLimit: 60,
   };
 
+  // Ball presets. d = usual diameter (cm). Mass does not change how fast a ball rolls down a slope;
+  // what differs between balls is hollow vs solid (rollFactor), bounce (pegE / wallE) and rolling resistance (crr).
+  // The physics values are estimates, not measurements.
+  var BALLS = {
+    pingpong:  { name: 'ピンポン玉',     d: 4.0, hollow: true, refMass: 2.7, refD: 4.0, phys: { rollFactor: 0.6, pegE: 0.8, wallE: 0.7, crr: 0.02 } },
+    marble:    { name: 'ビー玉',         d: 2.5, density: 2.5, phys: { rollFactor: 5 / 7, pegE: 0.6, wallE: 0.5, crr: 0.01 } },
+    superball: { name: 'スーパーボール', d: 2.7, density: 1.0, phys: { rollFactor: 5 / 7, pegE: 0.85, wallE: 0.8, crr: 0.03 } },
+    golf:      { name: 'ゴルフボール',   d: 4.3, density: 1.1, phys: { rollFactor: 5 / 7, pegE: 0.65, wallE: 0.55, crr: 0.015 } },
+    wood:      { name: '木の球',         d: 3.0, density: 0.7, phys: { rollFactor: 5 / 7, pegE: 0.5, wallE: 0.4, crr: 0.02 } },
+    steel:     { name: '鉄球',           d: 2.5, density: 7.8, phys: { rollFactor: 5 / 7, pegE: 0.5, wallE: 0.4, crr: 0.008 } },
+  };
+  function ballMass(type, d) { // grams
+    var b = BALLS[type];
+    if (b.hollow) return b.refMass * (d / b.refD) * (d / b.refD);
+    return b.density * 4 / 3 * Math.PI * Math.pow(d / 2, 3);
+  }
+
   // Player models. delay = reaction time, kp = how hard they correct, noiseDeg = hand wobble (1 sigma),
   // cruise = speed they let the ball reach (cm/s), lag = board inertia time constant,
   // look = how far ahead (s) they read the route. kp * (delay + lag) must stay well under 1.5 or the player over-corrects wildly.
@@ -147,9 +164,9 @@
 
   // ---------- one play ----------
   // opts: { seed, ballD, policy: {type:'random'} | {type:'aim', skill:'average', target:'A'} | {type:'manual'},
-  //         phys, field, record, tiltFn(t, state) -> {x, y} in radians (manual only) }
+  //         ballType (key of BALLS, optional), phys, field, record, tiltFn(t, state) -> {x, y} in radians (manual only) }
   function createRun(layout, opts) {
-    var P = Object.assign({}, DEFAULT_PHYS, opts.phys || {});
+    var P = Object.assign({}, DEFAULT_PHYS, opts.ballType && BALLS[opts.ballType] ? BALLS[opts.ballType].phys : {}, opts.phys || {});
     var rng = makeRng(opts.seed || 1);
     var pol = opts.policy || { type: 'random' };
     var sk = pol.type === 'aim' ? Object.assign({}, SKILLS[pol.skill || 'average'], pol.override || {}) : RANDOM_PLAYER;
@@ -274,5 +291,5 @@
     return [Math.max(0, (c - w) / den), Math.min(1, (c + w) / den)];
   }
 
-  return { G: G, DEFAULT_PHYS: DEFAULT_PHYS, SKILLS: SKILLS, makeRng: makeRng, buildField: buildField, fieldDir: fieldDir, createRun: createRun, simulate: simulate, wilson: wilson };
+  return { G: G, DEFAULT_PHYS: DEFAULT_PHYS, SKILLS: SKILLS, BALLS: BALLS, ballMass: ballMass, makeRng: makeRng, buildField: buildField, fieldDir: fieldDir, createRun: createRun, simulate: simulate, wilson: wilson };
 });

@@ -6,8 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <style>
   html, body { margin:0; height:100%; overflow:hidden; background:#1c2a35; color:#fff;
-    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif; -webkit-user-select:none; user-select:none; touch-action:none; }
-  #gl { position:fixed; inset:0; width:100%; height:100%; display:block; }
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif; -webkit-user-select:none; user-select:none; overscroll-behavior:none; }
+  #gl { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  .opts { width:280px; margin:0 0 20px; text-align:left; font-size:14px; }
+  .opts .r { display:flex; align-items:center; gap:10px; margin:8px 0; }
+  .opts .r > span { width:58px; opacity:.85; flex:0 0 auto; }
+  .opts select { flex:1; font:inherit; font-size:16px; padding:7px 6px; border-radius:4px; border:0; }
+  .opts input[type=range] { flex:1; height:30px; }
+  .opts b { width:58px; text-align:right; font-variant-numeric:tabular-nums; }
+  #ballInfo { font-size:12px; opacity:.85; line-height:1.6; min-height:38px; }
   #hud { position:fixed; left:0; right:0; top:0; display:flex; justify-content:space-between; align-items:flex-start;
     padding:calc(10px + env(safe-area-inset-top)) 14px 0; pointer-events:none; font-variant-numeric:tabular-nums; }
   #time { font-size:30px; font-weight:800; line-height:1; text-shadow:0 2px 0 rgba(0,0,0,.35); }
@@ -52,6 +59,11 @@
     <span><i style="background:#FFE000"></i>A（5cm）</span><span><i style="background:#E0A8F0"></i>B（7cm）</span>
     <span><i style="background:#5CE1E6"></i>C（10cm）</span><span><i style="background:#7ED957"></i>D（13cm）</span>
   </div>
+  <div class="opts">
+    <div class="r"><span>球の種類</span><select id="ballType"></select></div>
+    <div class="r"><span>大きさ</span><input type="range" id="ballD" min="1.5" max="6.5" step="0.1"><b id="ballDv"></b></div>
+    <div id="ballInfo"></div>
+  </div>
   <button class="big" id="btnStart">スタート</button>
   <div id="warn"></div>
 </div>
@@ -62,7 +74,8 @@
   <div id="resSub"></div>
   <button class="big" id="btnAgain">もう一回</button>
   <div id="hist"></div>
-  <button class="sub" id="btnClear">記録を消す</button>
+  <button class="sub" id="btnBall">球を変える</button>
+  <button class="sub" id="btnClear" style="margin-top:8px">記録を消す</button>
 </div>
 
 <script src="layout.js"></script>
@@ -73,12 +86,16 @@
   var Sim = window.KeihinSim, L = JSON.parse(JSON.stringify(window.KEIHIN_LAYOUT));
   var $ = function (id) { return document.getElementById(id); };
   var qs = new URLSearchParams(location.search);
-  var BALL_D = +(qs.get('ball') || 4), TIME = +(qs.get('time') || 60), GAIN = +(qs.get('gain') || 1);
+  var saved = {}; try { saved = JSON.parse(localStorage.getItem('keihin_ball') || '{}'); } catch (e) {}
+  var BALL_TYPE = qs.get('type') || saved.type || 'pingpong'; if (!Sim.BALLS[BALL_TYPE]) BALL_TYPE = 'pingpong';
+  var BALL_D = +(qs.get('ball') || saved.d || Sim.BALLS[BALL_TYPE].d), TIME = +(qs.get('time') || 60), GAIN = +(qs.get('gain') || 1);
   if (qs.has('frame')) L.frame = qs.get('frame') === '1';
   var SKIP = +(qs.get('skip') || 0), BOT = qs.get('bot'), BOT_TARGET = qs.get('target') || 'A';
   var MAXT = Sim.DEFAULT_PHYS.maxTiltDeg * Math.PI / 180;
   var W = L.board.w, H = L.board.h, HW = W / 2, HH = H / 2, R = BALL_D / 2, THICK = 2, CUP = 4.5;
   var HCOL = { A: [1, .88, 0], B: [.88, .66, .94], C: [.36, .88, .9], D: [.49, .85, .34] };
+  var BALL_COL = { pingpong: [[1, .62, .12], [1, 1, 1]], marble: [[.4, .75, .95], [.1, .32, .62]], superball: [[.96, .3, .58], [1, .9, .2]],
+    golf: [[.97, .97, .97], [.72, .74, .76]], wood: [[.82, .62, .38], [.58, .4, .2]], steel: [[.78, .81, .85], [.45, .48, .53]] };
   var HHEX = { A: '#FFE000', B: '#E0A8F0', C: '#5CE1E6', D: '#7ED957' };
 
   // ---------- tiny matrix library (column-major) ----------
@@ -119,13 +136,13 @@
   var VS = 'attribute vec3 aPos,aNor;attribute vec2 aUV;uniform mat4 uVP,uModel,uLocal;varying vec3 vN,vW,vL,vB;varying vec2 vUV;' +
     'void main(){vec4 w=uModel*vec4(aPos,1.);vW=w.xyz;vL=aPos;vB=(uLocal*vec4(aPos,1.)).xyz;vN=mat3(uModel)*aNor;vUV=aUV;gl_Position=uVP*w;}';
   var FS = 'precision mediump float;varying vec3 vN,vW,vL,vB;varying vec2 vUV;' +
-    'uniform int uMode;uniform vec3 uColor,uLight,uEye,uHoles[8],uHoleCol[8];uniform vec2 uHalf;uniform float uAlpha;uniform sampler2D uTex;' +
+    'uniform int uMode;uniform vec3 uColor,uColor2,uLight,uEye,uHoles[8],uHoleCol[8];uniform vec2 uHalf;uniform float uAlpha;uniform sampler2D uTex;' +
     'float lit(vec3 n){return .48+.62*max(dot(n,uLight),0.);}' +
     'void main(){vec3 n=normalize(vN);vec3 col=uColor;float a=1.;' +
     'if(uMode==1||uMode==4){for(int i=0;i<8;i++){float d=distance(vB.xz,uHoles[i].xy);if(uHoles[i].z>0.){if(d<uHoles[i].z)discard;' +
     'if(uMode==1&&d<uHoles[i].z+.8)col=uHoleCol[i]*.92;}}}' +
     'if(uMode==1){float g=sin(vB.x*1.7+sin(vB.z*.11)*3.)*.5+.5;if(col==uColor)col*=.965+.035*g;col*=lit(n);}' +
-    'else if(uMode==2){vec3 o=normalize(vL);col=vec3(.97);if(abs(o.y)<.2)col=vec3(.86,.16,.14);if(abs(o.x)<.09&&abs(o.y)>=.2)col=vec3(.12,.2,.34);' +
+    'else if(uMode==2){vec3 o=normalize(vL);col=uColor;if(abs(o.y)<.2)col=uColor2;if(abs(o.x)<.09&&abs(o.y)>=.2)col=uColor2*.55;' +
     'vec3 h=normalize(uLight+normalize(uEye-vW));col=col*lit(n)+vec3(.55)*pow(max(dot(n,h),0.),40.);}' +
     'else if(uMode==3){vec4 t=texture2D(uTex,vUV);if(uAlpha>1.5&&distance(vUV,vec2(.5))>.5)discard;col=t.rgb*(uAlpha>1.5?.62+.38*max(dot(n,uLight),0.):1.);a=t.a;}' +
     'else if(uMode==4){if(abs(vB.x)>uHalf.x||abs(vB.z)>uHalf.y)discard;col=vec3(0.);a=uAlpha*smoothstep(1.,.5,length(vL.xz));}' +
@@ -137,7 +154,7 @@
   gl.bindAttribLocation(prog, 0, 'aPos'); gl.bindAttribLocation(prog, 1, 'aNor'); gl.bindAttribLocation(prog, 2, 'aUV');
   gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   gl.useProgram(prog);
-  var U = {}; ['uVP', 'uModel', 'uLocal', 'uMode', 'uColor', 'uLight', 'uEye', 'uHoles', 'uHoleCol', 'uHalf', 'uAlpha', 'uTex'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+  var U = {}; ['uVP', 'uModel', 'uLocal', 'uMode', 'uColor', 'uColor2', 'uLight', 'uEye', 'uHoles', 'uHoleCol', 'uHalf', 'uAlpha', 'uTex'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
 
   function mesh(v) { // v: flat [px,py,pz,nx,ny,nz,u,v] triangles
     var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
@@ -248,7 +265,7 @@
       draw(M.quad, mul(trans(h.x - HW, -CUP, h.y - HH), scale(hr, 1, hr)), 3, null, 2, holeTex[i]);
     }
     for (i = 0; i < L.pegs.length; i++) { p = L.pegs[i]; draw(M.star, trans(p.x - HW, 0, p.y - HH), 0, [0.95, 0.2, 0.18]); }
-    if (ball.show) draw(M.ball, mul(trans(ball.x - HW, ball.h, ball.y - HH), mul(ballRot, scale(R, R, R))), 2);
+    if (ball.show) { gl.uniform3fv(U.uColor2, BALL_COL[BALL_TYPE][1]); draw(M.ball, mul(trans(ball.x - HW, ball.h, ball.y - HH), mul(ballRot, scale(R, R, R))), 2, BALL_COL[BALL_TYPE][0]); }
     // flat things on the board: START mark and soft shadows
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     for (i = 0; i < L.holes.length; i++) { h = L.holes[i]; draw(M.quad, mul(trans(h.x - HW, 0.03, h.y - HH + h.d / 2 + 3.2), scale(2.1, 1, 2.1)), 3, null, 2, holeTex[i]); }
@@ -290,7 +307,7 @@
 
   function newRun() {
     var policy = BOT ? (BOT === 'random' ? { type: 'random' } : { type: 'aim', skill: BOT, target: BOT_TARGET }) : { type: 'manual' };
-    run = Sim.createRun(L, { seed: (Math.random() * 1e9) | 0, ballD: BALL_D, policy: policy, phys: { timeLimit: TIME }, tiltFn: inputTilt });
+    run = Sim.createRun(L, { seed: (Math.random() * 1e9) | 0, ballD: BALL_D, ballType: BALL_TYPE, policy: policy, phys: { timeLimit: TIME }, tiltFn: inputTilt });
     ballRot = ident(); ball = { x: run.state.x, y: run.state.y, h: R, show: true }; acc = 0;
   }
   function begin() {
@@ -299,7 +316,7 @@
     state = 'count'; countEnd = performance.now() + 3000; $('count').hidden = false;
   }
   function modeText() {
-    $('mode').innerHTML = (BOT ? '自動プレイ（' + BOT + '）' : gyro.has ? '操作：スマホの傾き' : '操作：画面をドラッグ／矢印キー') + '<br>球 ' + BALL_D + 'cm';
+    $('mode').innerHTML = (BOT ? '自動プレイ（' + BOT + '）' : gyro.has ? '操作：スマホの傾き' : '操作：画面をドラッグ／矢印キー') + '<br>' + Sim.BALLS[BALL_TYPE].name + ' ' + BALL_D.toFixed(1) + 'cm';
   }
   function finish(outcome) {
     lastOutcome = outcome; hist[outcome] = (hist[outcome] || 0) + 1;
@@ -369,7 +386,24 @@
   $('btnClear').onclick = function () { hist = {}; try { localStorage.removeItem('keihin_hist'); } catch (e) {} showHist(); };
   if (!window.isSecureContext) $('warn').textContent = 'このページは https ではないため、スマホの傾きセンサーは使えません。画面を指でドラッグして操作できます。';
 
-  newRun(); modeText();
+  function ballUI(fromType) {
+    if (fromType) { BALL_TYPE = $('ballType').value; BALL_D = Sim.BALLS[BALL_TYPE].d; $('ballD').value = BALL_D; } else BALL_D = +$('ballD').value;
+    R = BALL_D / 2;
+    var m = Sim.ballMass(BALL_TYPE, BALL_D), no = L.holes.filter(function (h) { return BALL_D >= h.d; }).map(function (h) { return h.cls; });
+    no = no.filter(function (c, i) { return no.indexOf(c) === i; });
+    $('ballDv').textContent = BALL_D.toFixed(1) + 'cm';
+    $('ballInfo').innerHTML = '重さ 約 ' + (m < 10 ? m.toFixed(1) : m.toFixed(0)) + ' g' + (no.length ? '<br><span style="color:#ffb4a8">この大きさだと ' + no.join('・') + ' の穴には入りません</span>' : '');
+    try { localStorage.setItem('keihin_ball', JSON.stringify({ type: BALL_TYPE, d: BALL_D })); } catch (e) {}
+    if (state === 'title') newRun();
+    modeText();
+  }
+  Object.keys(Sim.BALLS).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = Sim.BALLS[k].name; $('ballType').appendChild(o); });
+  $('ballType').value = BALL_TYPE; $('ballD').value = BALL_D;
+  $('ballType').addEventListener('change', function () { ballUI(true); });
+  $('ballD').addEventListener('input', function () { ballUI(false); });
+  $('btnBall').onclick = function () { state = 'title'; $('result').hidden = true; $('title').hidden = false; newRun(); };
+
+  newRun(); ballUI(false);
   if (BOT) begin();
   requestAnimationFrame(frame);
 })();
