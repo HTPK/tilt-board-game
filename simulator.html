@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>景品ゲーム 盤面シミュレーター</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1d2228; --sub:#5d6670; --line:#d5d9de; --bg:#eef0f3; --panel:#fff; --accent:#0b5cad; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Yu Gothic UI","Meiryo",sans-serif; }
+  .wrap { display:flex; gap:20px; padding:16px 20px; align-items:flex-start; }
+  .boardcol { flex:0 0 auto; }
+  canvas { display:block; background:#fff; border:3px solid #6b4f2e; border-radius:4px; touch-action:none; cursor:grab; }
+  .side { flex:1 1 auto; min-width:420px; max-width:640px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  h2 { font-size:14px; margin:18px 0 6px; padding-bottom:3px; border-bottom:2px solid var(--ink); }
+  .note { color:var(--sub); font-size:12px; margin:0 0 6px; }
+  .row { display:flex; align-items:center; gap:8px; margin:5px 0; flex-wrap:wrap; }
+  .row > label { width:112px; color:var(--sub); flex:0 0 auto; }
+  select, input[type=number] { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:3px; background:#fff; }
+  input[type=range] { width:180px; }
+  button { font:inherit; padding:6px 12px; border:1px solid var(--ink); background:#fff; border-radius:3px; cursor:pointer; }
+  button.main { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:bold; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.on { background:var(--ink); color:#fff; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th, td { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { font-size:12px; color:var(--sub); font-weight:normal; }
+  td.bar { width:42%; padding-right:0; }
+  .bartrack { position:relative; height:14px; background:#f1f2f4; }
+  .barfill { position:absolute; left:0; top:0; bottom:0; }
+  .barci { position:absolute; top:6px; height:2px; background:#1d2228; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:-1px; border:1px solid rgba(0,0,0,.25); }
+  #status { color:var(--sub); font-size:12px; min-height:18px; }
+  #tiltbox { display:flex; align-items:center; gap:10px; margin-top:8px; color:var(--sub); font-size:12px; }
+  textarea { width:100%; height:90px; font:11px/1.3 Consolas,monospace; }
+  details { margin-top:6px; } summary { cursor:pointer; color:var(--sub); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="boardcol">
+    <canvas id="cv"></canvas>
+    <div id="tiltbox"><canvas id="tilt" width="70" height="70" style="border:1px solid #d5d9de;border-radius:50%;cursor:default"></canvas>
+      <div id="tilttxt">板の傾き（再生・操作中に表示）</div></div>
+  </div>
+  <div class="side">
+    <h1>景品ゲーム 盤面シミュレーター</h1>
+    <p class="note">盤面 60×120cm（モック画像から実測）。穴・おじゃまものはマウスでつかんで動かせます。動かしたら「まとめて試す」を押し直してください。</p>
+
+    <h2>条件</h2>
+    <div class="row"><label>球の種類</label><select id="ballType"></select> <span id="ballW" class="note" style="margin:0"></span></div>
+    <div class="row"><label>球の直径</label><input type="range" id="ballD" min="1.5" max="6.5" step="0.1" value="4"><b id="ballDv"></b></div>
+    <div class="row"><label>板のふち</label>
+      <select id="frame"><option value="0">枠なし（外に出たら落下）</option><option value="1">枠あり（はね返る）</option></select></div>
+    <div class="row"><label>プレイヤー</label>
+      <select id="player">
+        <option value="random">狙わない（板がふらつくだけ）</option>
+        <option value="novice">不慣れ・酔っている</option>
+        <option value="average" selected>ふつう</option>
+        <option value="expert">慎重で上手い</option>
+      </select></div>
+    <div class="row"><label>狙う穴</label>
+      <select id="target"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+    <div class="row"><label>試行回数</label>
+      <select id="nruns"><option>200</option><option selected>1000</option><option>5000</option></select></div>
+    <details><summary>物理の細かい設定</summary>
+      <div class="row"><label>おじゃまもの径</label><input type="number" id="pegD" min="1" max="8" step="0.5" value="3"> cm</div>
+      <div class="row"><label>最大の傾き</label><input type="number" id="maxTilt" min="3" max="30" step="1" value="12"> 度</div>
+      <div class="row"><label>穴への落ちやすさ</label><input type="number" id="capK" min="0.1" max="1.5" step="0.1" value="0.5"> （小さいほど速い球でも落ちる）</div>
+      <div class="row"><label>はね返り</label><input type="number" id="pegE" min="0" max="0.95" step="0.05" value="0.5"> （おじゃまもの） <input type="number" id="wallE" min="0" max="0.95" step="0.05" value="0.4"> （枠）</div>
+      <div class="row"><label>制限時間</label><input type="number" id="tlimit" min="10" max="300" step="10" value="60"> 秒</div>
+    </details>
+
+    <div class="row" style="margin-top:10px">
+      <button class="main" id="btnRun">まとめて試す</button>
+      <button id="btnPlay">1回だけ再生</button>
+      <button id="btnManual">自分で操作</button>
+      <button id="btnPath">狙いルート表示</button>
+    </div>
+    <div id="status"></div>
+
+    <h2>どの穴に入ったか</h2>
+    <div id="result"><p class="note">「まとめて試す」を押すと、ここに割合が出ます。黒い横線は95%信頼区間です。</p></div>
+
+    <h2>配置</h2>
+    <div class="row">
+      <button id="btnReset">モックの配置に戻す</button>
+      <button id="btnAddPeg">おじゃまものを追加</button>
+      <button id="btnDelPeg">最後に触ったおじゃまものを削除</button>
+    </div>
+    <details><summary>配置データ（コピーして保存／貼り付けて「読み込む」）</summary>
+      <textarea id="json"></textarea>
+      <div class="row"><button id="btnLoad">読み込む</button></div>
+    </details>
+  </div>
+</div>
+
+<script src="layout.js"></script>
+<script src="sim.js"></script>
+<script>
+(function () {
+  'use strict';
+  var Sim = window.KeihinSim, S = 6; // px per cm
+  var COL = { A: '#FFE000', B: '#E0A8F0', C: '#5CE1E6', D: '#7ED957' };
+  var LINE = { A: '#b89b00', B: '#a04fc0', C: '#0e9aa0', D: '#3f9a1c', timeout: '#888', fall: '#d0342c' };
+  var $ = function (id) { return document.getElementById(id); };
+  var layout = JSON.parse(JSON.stringify(window.KEIHIN_LAYOUT));
+  var cv = $('cv'), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  var samplePaths = [], live = null, showPath = false, lastPeg = -1, busy = false, mouseTilt = { x: 0, y: 0 };
+
+  function sizeCanvas() {
+    cv.style.width = layout.board.w * S + 'px'; cv.style.height = layout.board.h * S + 'px';
+    cv.width = layout.board.w * S * dpr; cv.height = layout.board.h * S * dpr;
+    cv.style.borderStyle = layout.frame ? 'solid' : 'dashed'; cv.style.borderColor = layout.frame ? '#6b4f2e' : '#d0342c';
+    $('frame').value = layout.frame ? '1' : '0';
+  }
+  function phys() {
+    var B = Sim.BALLS[$('ballType').value].phys;
+    return { rollFactor: B.rollFactor, crr: B.crr, maxTiltDeg: +$('maxTilt').value, captureK: +$('capK').value, pegE: +$('pegE').value, wallE: +$('wallE').value, timeLimit: +$('tlimit').value };
+  }
+  function policy() {
+    var p = $('player').value;
+    return p === 'random' ? { type: 'random' } : { type: 'aim', skill: p, target: $('target').value };
+  }
+  function ballD() { return +$('ballD').value; }
+  function clsOf(id) { return id.charAt(0); }
+
+  function draw() {
+    ctx.setTransform(dpr * S, 0, 0, dpr * S, 0, 0);
+    ctx.clearRect(0, 0, layout.board.w, layout.board.h);
+    var i, h;
+    for (i = 0; i < layout.holes.length; i++) {
+      h = layout.holes[i];
+      ctx.beginPath(); ctx.arc(h.x, h.y, h.d / 2, 0, 6.2832); ctx.fillStyle = COL[h.cls]; ctx.fill();
+      ctx.fillStyle = '#111'; ctx.font = 'bold 2.6px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(h.id, h.x, h.y + 0.2);
+    }
+    if (showPath && policy().type === 'aim') drawField();
+    ctx.lineWidth = 0.18;
+    for (i = 0; i < samplePaths.length; i++) {
+      var sp = samplePaths[i], p = sp.path;
+      ctx.strokeStyle = LINE[sp.outcome] || LINE[clsOf(sp.outcome)] || LINE.timeout; ctx.globalAlpha = 0.45;
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+      for (var k = 2; k < p.length; k += 2) ctx.lineTo(p[k], p[k + 1]);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    for (i = 0; i < layout.pegs.length; i++) {
+      ctx.beginPath(); ctx.arc(layout.pegs[i].x, layout.pegs[i].y, layout.pegD / 2, 0, 6.2832);
+      ctx.fillStyle = '#FF3131'; ctx.fill();
+    }
+    ctx.fillStyle = '#c8d0d8'; ctx.fillRect(layout.start.x - 4, layout.start.y - 1.2, 8, 2.4);
+    ctx.fillStyle = '#111'; ctx.font = 'bold 1.8px sans-serif'; ctx.fillText('START', layout.start.x, layout.start.y + 0.1);
+    if (live) {
+      var s = live.run.state;
+      ctx.beginPath(); ctx.arc(s.x, s.y, live.ballD / 2, 0, 6.2832);
+      ctx.fillStyle = '#f4f4f4'; ctx.fill(); ctx.lineWidth = 0.25; ctx.strokeStyle = '#222'; ctx.stroke();
+    }
+  }
+  function drawField() {
+    var f = Sim.buildField(layout, ballD(), $('target').value), o = { x: 0, y: 0, dist: 0 };
+    // follow the steering field from START with no wobble: the route a player is assumed to aim for
+    var x = layout.start.x, y = layout.start.y;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    for (var n = 0; n < 2000; n++) { Sim.fieldDir(f, x, y, o); x += o.x * 0.25; y += o.y * 0.25; ctx.lineTo(x, y); if (o.dist < 0.5) break; }
+    ctx.strokeStyle = '#0b5cad'; ctx.lineWidth = 0.5; ctx.setLineDash([1.2, 1]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  function drawTilt(tx, ty) {
+    var c = $('tilt').getContext('2d'), m = (+$('maxTilt').value) * Math.PI / 180;
+    c.clearRect(0, 0, 70, 70);
+    c.strokeStyle = '#d5d9de'; c.beginPath(); c.moveTo(35, 5); c.lineTo(35, 65); c.moveTo(5, 35); c.lineTo(65, 35); c.stroke();
+    c.fillStyle = '#0b5cad'; c.beginPath(); c.arc(35 + tx / m * 30, 35 + ty / m * 30, 5, 0, 6.2832); c.fill();
+    $('tilttxt').textContent = '板の傾き  左右 ' + (tx * 180 / Math.PI).toFixed(1) + '°  前後 ' + (ty * 180 / Math.PI).toFixed(1) + '°';
+  }
+
+  // ----- batch -----
+  function runBatch() {
+    if (busy) return;
+    stopLive(); busy = true; $('btnRun').disabled = true;
+    var N = +$('nruns').value, bd = ballD(), pol = policy(), P = phys();
+    var field = pol.type === 'aim' ? Sim.buildField(layout, bd, pol.target) : null;
+    var counts = {}, durs = [], i = 0, base = (Math.random() * 1e9) | 0, snap = JSON.parse(JSON.stringify(layout));
+    samplePaths = [];
+    function chunk() {
+      var t0 = performance.now();
+      while (i < N && performance.now() - t0 < 40) {
+        var rec = i < 40, r = Sim.simulate(snap, { seed: base + i, ballD: bd, policy: pol, phys: P, field: field, record: rec });
+        counts[r.outcome] = (counts[r.outcome] || 0) + 1; durs.push(r.duration);
+        if (rec) samplePaths.push({ path: r.path, outcome: r.outcome });
+        i++;
+      }
+      $('status').textContent = i + ' / ' + N + ' 回';
+      if (i < N) setTimeout(chunk, 0);
+      else { busy = false; $('btnRun').disabled = false; showResult(counts, N, durs, bd, pol); draw(); }
+    }
+    chunk();
+  }
+  function showResult(counts, N, durs, bd, pol) {
+    durs.sort(function (a, b) { return a - b; });
+    var rows = layout.holes.map(function (h) { return { id: h.id, cls: h.cls, d: h.d }; })
+      .sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+    if (!layout.frame) rows.push({ id: 'fall', cls: null, name: '落下（板の外）', col: '#d0342c' });
+    rows.push({ id: 'timeout', cls: null, name: '時間切れ', col: '#bbb' });
+    var html = '<table><tr><th>穴</th><th>回数</th><th>割合</th><th>95%信頼区間</th><th></th></tr>';
+    rows.forEach(function (r) {
+      var k = counts[r.id] || 0, ci = Sim.wilson(k, N), pct = 100 * k / N;
+      var tooBig = r.cls && bd >= r.d;
+      html += '<tr><td>' + (r.cls ? '<span class="dot" style="background:' + COL[r.cls] + '"></span>' + r.id + '（' + r.d + 'cm）' : r.name) +
+        (tooBig ? ' <span style="color:#b00020">球が入らない</span>' : '') + '</td><td>' + k + '</td><td><b>' + pct.toFixed(1) + '%</b></td><td>' +
+        (100 * ci[0]).toFixed(1) + '–' + (100 * ci[1]).toFixed(1) + '%</td><td class="bar"><div class="bartrack"><div class="barfill" style="width:' + pct +
+        '%;background:' + (r.cls ? COL[r.cls] : r.col) + '"></div><div class="barci" style="left:' + 100 * ci[0] + '%;width:' + 100 * (ci[1] - ci[0]) + '%"></div></div></td></tr>';
+    });
+    html += '</table><p class="note">' + Sim.BALLS[$('ballType').value].name + ' ' + bd + 'cm ／ ' + $('player').selectedOptions[0].text + (pol.type === 'aim' ? ' ／ ' + pol.target + ' 狙い' : '') +
+      ' ／ ' + N + ' 回。1回の所要時間は中央値 ' + durs[Math.floor(N / 2)].toFixed(1) + ' 秒（90%が ' + durs[Math.floor(N * 0.9)].toFixed(1) +
+      ' 秒以内）。盤面の線は最初の40回の軌跡です。</p>';
+    $('result').innerHTML = html;
+    $('status').textContent = '';
+  }
+
+  // ----- live play -----
+  function stopLive() { if (live) { cancelAnimationFrame(live.raf); live = null; } $('btnManual').classList.remove('on'); }
+  function startLive(manual) {
+    stopLive(); samplePaths = [];
+    var bd = ballD(), pol = manual ? { type: 'manual' } : policy();
+    var run = Sim.createRun(layout, { seed: (Math.random() * 1e9) | 0, ballD: bd, policy: pol, phys: phys(), record: true,
+      tiltFn: function () { return mouseTilt; } });
+    live = { run: run, ballD: bd, last: performance.now(), acc: 0, manual: manual };
+    if (manual) $('btnManual').classList.add('on');
+    $('status').textContent = manual ? '盤面の上でマウスを動かすと、中心からのずれの方向に板が傾きます。' : '再生中…';
+    (function frame(now) {
+      if (!live) return;
+      live.acc += Math.min(0.1, (now - live.last) / 1000); live.last = now;
+      var s = run.state;
+      while (live.acc >= 1 / 60 && !s.done) { run.step(); live.acc -= 1 / 60; }
+      drawTilt(s.tx, s.ty); draw();
+      if (s.done) {
+        $('status').textContent = (s.outcome === 'timeout' ? '時間切れ' : s.outcome === 'fall' ? '板の外に落ちました' : s.outcome + ' に入りました') + '（' + s.t.toFixed(1) + ' 秒）';
+        samplePaths = [{ path: s.path, outcome: s.outcome }]; live = null; $('btnManual').classList.remove('on'); draw(); return;
+      }
+      live.raf = requestAnimationFrame(frame);
+    })(performance.now());
+  }
+
+  // ----- editing -----
+  function pos(e) { var b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) / S, y: (e.clientY - b.top) / S }; }
+  var drag = null;
+  cv.addEventListener('pointerdown', function (e) {
+    if (live) return;
+    var p = pos(e), i;
+    for (i = 0; i < layout.pegs.length; i++) if (Math.hypot(p.x - layout.pegs[i].x, p.y - layout.pegs[i].y) < layout.pegD / 2 + 1) { drag = layout.pegs[i]; lastPeg = i; }
+    if (!drag) for (i = 0; i < layout.holes.length; i++) if (Math.hypot(p.x - layout.holes[i].x, p.y - layout.holes[i].y) < layout.holes[i].d / 2) drag = layout.holes[i];
+    if (!drag && Math.abs(p.x - layout.start.x) < 4 && Math.abs(p.y - layout.start.y) < 2) drag = layout.start;
+    if (drag) { drag.ox = p.x - drag.x; drag.oy = p.y - drag.y; cv.setPointerCapture(e.pointerId); samplePaths = []; }
+  });
+  cv.addEventListener('pointermove', function (e) {
+    var p = pos(e), m = (+$('maxTilt').value) * Math.PI / 180;
+    mouseTilt = { x: Math.max(-1, Math.min(1, (p.x - layout.board.w / 2) / (layout.board.w / 2))) * m,
+                  y: Math.max(-1, Math.min(1, (p.y - layout.board.h / 2) / (layout.board.h / 2))) * m };
+    if (!drag) return;
+    drag.x = +Math.max(0, Math.min(layout.board.w, p.x - drag.ox)).toFixed(1);
+    drag.y = +Math.max(0, Math.min(layout.board.h, p.y - drag.oy)).toFixed(1);
+    draw();
+  });
+  cv.addEventListener('pointerup', function () { if (drag) { delete drag.ox; delete drag.oy; drag = null; syncJson(); draw(); } });
+  function syncJson() { $('json').value = JSON.stringify(layout); }
+
+  function ballInfo() { var t = $('ballType').value, m = Sim.ballMass(t, ballD());
+    $('ballDv').textContent = ballD().toFixed(1) + ' cm'; $('ballW').textContent = '重さ 約 ' + (m < 10 ? m.toFixed(1) : m.toFixed(0)) + ' g'; }
+  Object.keys(Sim.BALLS).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = Sim.BALLS[k].name + '（ふつう ' + Sim.BALLS[k].d + 'cm）'; $('ballType').appendChild(o); });
+  $('ballType').addEventListener('change', function () { var b = Sim.BALLS[this.value]; $('ballD').value = b.d; $('pegE').value = b.phys.pegE; $('wallE').value = b.phys.wallE; ballInfo(); if (showPath) draw(); });
+  $('ballD').addEventListener('input', function () { ballInfo(); if (showPath) draw(); });
+  $('pegD').addEventListener('change', function () { layout.pegD = +this.value; syncJson(); draw(); });
+  $('frame').addEventListener('change', function () { layout.frame = this.value === '1'; samplePaths = []; sizeCanvas(); syncJson(); draw(); });
+  $('target').addEventListener('change', draw); $('player').addEventListener('change', draw);
+  $('btnRun').onclick = runBatch;
+  $('btnPlay').onclick = function () { if (!busy) startLive(false); };
+  $('btnManual').onclick = function () { if (busy) return; if (live && live.manual) { stopLive(); draw(); } else startLive(true); };
+  $('btnPath').onclick = function () { showPath = !showPath; this.classList.toggle('on', showPath); draw(); };
+  $('btnReset').onclick = function () { layout = JSON.parse(JSON.stringify(window.KEIHIN_LAYOUT)); $('pegD').value = layout.pegD; samplePaths = []; sizeCanvas(); syncJson(); draw(); };
+  $('btnAddPeg').onclick = function () { layout.pegs.push({ x: 30, y: 100 }); lastPeg = layout.pegs.length - 1; syncJson(); draw(); };
+  $('btnDelPeg').onclick = function () { if (lastPeg >= 0 && lastPeg < layout.pegs.length) { layout.pegs.splice(lastPeg, 1); lastPeg = -1; syncJson(); draw(); } };
+  $('btnLoad').onclick = function () {
+    try { var L = JSON.parse($('json').value); if (!L.holes || !L.pegs || !L.board) throw 0; layout = L; $('pegD').value = L.pegD; samplePaths = []; sizeCanvas(); draw(); $('status').textContent = '読み込みました'; }
+    catch (e) { $('status').textContent = '配置データの形式が正しくありません'; }
+  };
+
+  sizeCanvas(); $('ballType').value = 'pingpong'; $('ballType').dispatchEvent(new Event('change')); syncJson(); drawTilt(0, 0); draw();
+  // test hook: index.html#auto runs a batch immediately (used for automated screenshots)
+  if (location.hash.indexOf('auto') >= 0) { showPath = true; $('player').value = (location.hash.split('=')[1] || 'average'); runBatch(); }
+})();
+</script>
+</body>
+</html>
